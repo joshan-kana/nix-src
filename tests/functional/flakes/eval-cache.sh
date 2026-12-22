@@ -149,3 +149,20 @@ nix eval --raw "$dirtySubmoduleDir#foo" 2>&1 | grepQuietInverse 'trace: evaluate
 echo "# dirty again" >>"$dirtySubmoduleDir/flake.nix"
 nix eval --raw "$dirtySubmoduleDir#foo" 2>&1 | grepQuiet 'trace: evaluated-dirty-submodule'
 nix eval --raw "$dirtySubmoduleDir#foo" 2>&1 | grepQuietInverse 'trace: evaluated-dirty-submodule'
+
+# Path flakes without a Git repository are fingerprinted by content.
+pathEvalDir="$TEST_ROOT/eval-cache-path"
+rm -rf "$pathEvalDir"
+mkdir -p "$pathEvalDir"
+cat >"$pathEvalDir/flake.nix" <<EOF
+{
+  outputs = { self }: {
+    foo = builtins.trace "evaluated-path" "path-result";
+  };
+}
+EOF
+nix eval --raw "path:$pathEvalDir#foo" 2>&1 | grepQuiet 'trace: evaluated-path'
+nix eval --raw "path:$pathEvalDir#foo" 2>&1 | grepQuietInverse 'trace: evaluated-path'
+echo "# changed" >>"$pathEvalDir/flake.nix"
+nix eval --raw "path:$pathEvalDir#foo" 2>&1 | grepQuiet 'trace: evaluated-path'
+nix eval --raw "path:$pathEvalDir#foo" 2>&1 | grepQuietInverse 'trace: evaluated-path'

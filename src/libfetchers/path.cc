@@ -129,6 +129,22 @@ struct PathInputScheme : InputScheme
         return (bool) input.getNarHash();
     }
 
+    std::optional<std::string> getFingerprint(Store & store, const Input & input) const override
+    {
+        if (auto narHash = input.getNarHash())
+            return "path:" + narHash->to_string(HashFormat::SRI, true);
+
+        auto absPath = getAbsPath(input);
+
+        if (auto storePath = store.maybeParseStorePath(absPath.string())) {
+            if (auto info = store.maybeQueryPathInfo(*storePath))
+                return "path:" + info->narHash.to_string(HashFormat::SRI, true);
+        }
+
+        auto hash = makeFSSourceAccessor(absPath)->hashPath(CanonPath::root);
+        return "path:" + hash.to_string(HashFormat::SRI, true);
+    }
+
     std::filesystem::path getAbsPath(const Input & input) const
     {
         std::filesystem::path path = getStrAttr(input.attrs, "path");
