@@ -5167,10 +5167,10 @@ static void prim_concatStringsSep(EvalState & state, CallSite callSite, Value * 
         noPos,
         "while evaluating the second argument (the list of strings to concat) passed to builtins.concatStringsSep");
 
-    state.preForceListElements(*args[1], pos, [&state, pos](Value & elem) {
+    state.preForceListElements(*args[1], noPos, [&state](Value & elem) {
         NixStringContext scratch;
         state.coerceToString(
-            pos,
+            noPos,
             elem,
             scratch,
             "while evaluating one element of the list of strings to concat passed to builtins.concatStringsSep",

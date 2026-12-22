@@ -2918,15 +2918,9 @@ void EvalState::preForceListElements(Value & v, const PosIdx pos, std::function<
             pending.push_back(v2);
         else if (consume) {
             /* Finished WHNF still has work if consume walks into it. */
-            switch (v2->type()) {
-            case nAttrs:
-            case nList:
-            case nPath:
+            auto t = v2->type();
+            if (t == nAttrs || t == nList || t == nPath)
                 pending.push_back(v2);
-                break;
-            default:
-                break;
-            }
         }
     }
     if (pending.size() < 2)
