@@ -3734,6 +3734,8 @@ static void prim_catAttrs(EvalState & state, CallSite callSite, Value * const * 
     state.forceStringNoCtx(*args[0], noPos, "while evaluating the first argument passed to builtins.catAttrs");
     auto attrName = state.symbols.create(*args[0]);
     state.forceList(*args[1], noPos, "while evaluating the second argument passed to builtins.catAttrs");
+    if (state.executor->enabled && args[1]->listSize() >= 4)
+        state.preForceListElements(*args[1], noPos);
 
     SmallValueVector<nonRecursiveStackReservation> res(args[1]->listSize());
     size_t found = 0;
@@ -3956,6 +3958,8 @@ static void prim_zipAttrsWith(EvalState & state, CallSite callSite, Value * cons
 {
     state.forceFunction(*args[0], noPos, "while evaluating the first argument passed to builtins.zipAttrsWith");
     state.forceList(*args[1], noPos, "while evaluating the second argument passed to builtins.zipAttrsWith");
+    if (state.executor->enabled && args[1]->listSize() >= 4)
+        state.preForceListElements(*args[1], noPos);
     const auto listItems = args[1]->listView();
 
     size_t nrAttrs = 0;
@@ -4179,14 +4183,37 @@ static void prim_filter(EvalState & state, CallSite callSite, Value * const * ar
     size_t k = 0;
 
     bool same = true;
-    for (size_t n = 0; n < len; ++n) {
-        Value res;
-        state.callFunction(*args[0], *args[1]->listView()[n], res, noPos);
-        if (state.forceBool(
-                res, noPos, "while evaluating the return value of the filtering function passed to builtins.filter"))
-            vs[k++] = args[1]->listView()[n];
-        else
-            same = false;
+    auto listView = args[1]->listView();
+
+    if (state.executor->enabled && len >= 4) {
+        auto apps = state.buildList(len);
+        for (size_t n = 0; n < len; ++n)
+            apps[n] = state.allocValue(Value::App{.left = args[0], .right = listView[n]});
+        Value appsValue;
+        appsValue.mkList(apps);
+        state.preForceListElements(appsValue, noPos);
+        for (size_t n = 0; n < len; ++n) {
+            state.forceValue(*apps[n], noPos);
+            if (state.forceBool(
+                    *apps[n],
+                    noPos,
+                    "while evaluating the return value of the filtering function passed to builtins.filter"))
+                vs[k++] = listView[n];
+            else
+                same = false;
+        }
+    } else {
+        for (size_t n = 0; n < len; ++n) {
+            Value res;
+            state.callFunction(*args[0], *listView[n], res, noPos);
+            if (state.forceBool(
+                    res,
+                    noPos,
+                    "while evaluating the return value of the filtering function passed to builtins.filter"))
+                vs[k++] = listView[n];
+            else
+                same = false;
+        }
     }
 
     if (same)
@@ -4670,14 +4697,34 @@ static void prim_concatMap(EvalState & state, CallSite callSite, Value * const *
     SmallTemporaryValueVector<conservativeStackReservation> lists(nrLists);
     size_t len = 0;
 
-    for (size_t n = 0; n < nrLists; ++n) {
-        Value * vElem = args[1]->listView()[n];
-        state.callFunction(*args[0], *vElem, lists[n], noPos);
-        state.forceList(
-            lists[n],
-            lists[n].determinePos(args[0]->determinePos(noPos)),
-            "while evaluating the return value of the function passed to builtins.concatMap");
-        len += lists[n].listSize();
+    if (state.executor->enabled && nrLists >= 4) {
+        auto apps = state.buildList(nrLists);
+        auto listView = args[1]->listView();
+        for (size_t n = 0; n < nrLists; ++n)
+            apps[n] = state.allocValue(Value::App{.left = args[0], .right = listView[n]});
+        Value appsValue;
+        appsValue.mkList(apps);
+        state.preForceListElements(appsValue, noPos);
+        for (size_t n = 0; n < nrLists; ++n) {
+            Value & res = *apps[n];
+            state.forceValue(res, noPos);
+            state.forceList(
+                res,
+                res.determinePos(args[0]->determinePos(noPos)),
+                "while evaluating the return value of the function passed to builtins.concatMap");
+            lists[n] = res;
+            len += lists[n].listSize();
+        }
+    } else {
+        for (size_t n = 0; n < nrLists; ++n) {
+            Value * vElem = args[1]->listView()[n];
+            state.callFunction(*args[0], *vElem, lists[n], noPos);
+            state.forceList(
+                lists[n],
+                lists[n].determinePos(args[0]->determinePos(noPos)),
+                "while evaluating the return value of the function passed to builtins.concatMap");
+            len += lists[n].listSize();
+        }
     }
 
     auto list = state.buildList(len);

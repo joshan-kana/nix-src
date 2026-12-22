@@ -38,6 +38,28 @@ NIX
 
 expectStderr 1 nix eval --eval-cores 4 --json --file "$TEST_ROOT/select-dynamic-attr.nix" | grepQuiet "while evaluating the attribute 'b.c.\"4499998500000\"'"
 
+cat > "$TEST_ROOT/parallel-list-ops.nix" <<'NIX'
+{
+  filtered = builtins.filter (x: x > 2) [ 1 2 3 4 5 ];
+  concatMapped = builtins.concatMap (x: if x > 1 then [ x x ] else [ ]) [ 1 2 3 4 5 ];
+  catted = builtins.catAttrs "a" [ { a = 1; } { b = 2; } { a = 3; } { a = 4; } { c = 5; } ];
+  zipped = builtins.zipAttrsWith (name: values: values) [
+    { a = 1; }
+    { a = 2; b = 3; }
+    { b = 4; }
+    { c = 5; }
+  ];
+}
+NIX
+
+nix eval --eval-cores 4 --json --file "$TEST_ROOT/parallel-list-ops.nix" \
+    | jq -e '
+        .filtered == [3, 4, 5]
+        and .concatMapped == [2, 2, 3, 3, 4, 4, 5, 5]
+        and .catted == [1, 3, 4]
+        and .zipped == {a: [1, 2], b: [3, 4], c: [5]}
+      ' > /dev/null
+
 # A stack overflow on a fiber must be reported as such, rather than
 # killing Nix with SIGSEGV. This requires the worker thread running the
 # fiber to have an alternate signal stack. (The stack overflow handler
