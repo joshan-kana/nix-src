@@ -2924,7 +2924,7 @@ void EvalState::preForceListElements(Value & v, const PosIdx pos, std::function<
     /* At most 8 work items per core so a long list of cheap elements
        does not contend on the executor queue. */
     size_t nChunks = std::min<size_t>(pending.size(), size_t(executor->evalCores) * 8);
-    size_t chunkSize = (pending.size() + nChunks - 1) / nChunks;
+    size_t chunkSize = std::max<size_t>(2, (pending.size() + nChunks - 1) / nChunks);
 
     Executor::WorkItems work;
     work.reserve(nChunks);
