@@ -2875,13 +2875,7 @@ static BackedStringView coerceListToString(
     state.preForceListElements(v, pos, [&state, pos, coerceMore, canonicalizePath](Value & elem) {
         NixStringContext scratch;
         state.coerceToString(
-            pos,
-            elem,
-            scratch,
-            "while evaluating one element of the list",
-            coerceMore,
-            false,
-            canonicalizePath);
+            pos, elem, scratch, "while evaluating one element of the list", coerceMore, false, canonicalizePath);
     });
 
     for (auto [n, v2] : enumerate(listView)) {
@@ -2908,7 +2902,7 @@ static BackedStringView coerceListToString(
 
 void EvalState::preForceListElements(Value & v, const PosIdx pos, std::function<void(Value &)> consume)
 {
-    if (!executor->enabled || Executor::amWorkerThread || !v.isList() || v.listSize() < 2)
+    if (!executor->enabled || !v.isList() || v.listSize() < 2)
         return;
 
     std::vector<Value *> pending;
