@@ -1182,7 +1182,15 @@ void EvalState::forceValueDeepParallel(Value & vRoot, PosIdx pos, bool spawnThun
         }
     };
 
-    forceValue(vRoot, pos);
+    try {
+        forceValue(vRoot, pos);
+    } catch (Interrupted &) {
+        throw;
+    } catch (Error &) {
+        /* Speculative forcing must not throw without the consumer's
+           error context. Leave the failed value for the demand path. */
+        return;
+    }
 
     recurse(*this, vRoot, pos, true, 0);
 
