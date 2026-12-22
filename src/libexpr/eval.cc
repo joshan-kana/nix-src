@@ -2902,7 +2902,7 @@ static BackedStringView coerceListToString(
 
 void EvalState::preForceListElements(Value & v, const PosIdx pos, std::function<void(Value &)> consume)
 {
-    if (!executor->enabled || !v.isList() || v.listSize() < 2)
+    if (!executor->enabled || !v.isList() || v.listSize() < 8)
         return;
 
     std::vector<Value *> pending;
@@ -2921,9 +2921,9 @@ void EvalState::preForceListElements(Value & v, const PosIdx pos, std::function<
         return;
 
     auto sharedConsume = std::make_shared<std::function<void(Value &)>>(std::move(consume));
-    /* At most 4 work items per core so a long list of cheap elements
+    /* At most 8 work items per core so a long list of cheap elements
        does not contend on the executor queue. */
-    size_t nChunks = std::min<size_t>(pending.size(), size_t(executor->evalCores) * 4);
+    size_t nChunks = std::min<size_t>(pending.size(), size_t(executor->evalCores) * 8);
     size_t chunkSize = (pending.size() + nChunks - 1) / nChunks;
 
     Executor::WorkItems work;

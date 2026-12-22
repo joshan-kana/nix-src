@@ -40,24 +40,26 @@ expectStderr 1 nix eval --eval-cores 4 --json --file "$TEST_ROOT/select-dynamic-
 
 cat > "$TEST_ROOT/parallel-list-ops.nix" <<'NIX'
 {
-  filtered = builtins.filter (x: x > 2) [ 1 2 3 4 5 ];
-  concatMapped = builtins.concatMap (x: if x > 1 then [ x x ] else [ ]) [ 1 2 3 4 5 ];
-  catted = builtins.catAttrs "a" [ { a = 1; } { b = 2; } { a = 3; } { a = 4; } { c = 5; } ];
+  filtered = builtins.filter (x: x > 2) [ 1 2 3 4 5 6 7 8 9 10 ];
+  concatMapped = builtins.concatMap (x: if x > 1 then [ x x ] else [ ]) [ 1 2 3 4 5 6 7 8 9 10 ];
+  catted = builtins.catAttrs "a" [
+    { a = 1; } { b = 2; } { a = 3; } { a = 4; } { c = 5; }
+    { a = 6; } { d = 7; } { a = 8; } { a = 9; } { b = 10; }
+  ];
   zipped = builtins.zipAttrsWith (name: values: values) [
-    { a = 1; }
-    { a = 2; b = 3; }
-    { b = 4; }
-    { c = 5; }
+    { a = 1; } { a = 2; b = 3; } { b = 4; } { c = 5; }
+    { a = 6; } { d = 7; } { a = 8; b = 9; } { c = 10; }
+    { a = 11; } { d = 12; }
   ];
 }
 NIX
 
 nix eval --eval-cores 4 --json --file "$TEST_ROOT/parallel-list-ops.nix" \
     | jq -e '
-        .filtered == [3, 4, 5]
-        and .concatMapped == [2, 2, 3, 3, 4, 4, 5, 5]
-        and .catted == [1, 3, 4]
-        and .zipped == {a: [1, 2], b: [3, 4], c: [5]}
+        .filtered == [3, 4, 5, 6, 7, 8, 9, 10]
+        and .concatMapped == [2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10]
+        and .catted == [1, 3, 4, 6, 8, 9]
+        and .zipped == {a: [1, 2, 6, 8, 11], b: [3, 4, 9], c: [5, 10], d: [7, 12]}
       ' > /dev/null
 
 # A stack overflow on a fiber must be reported as such, rather than

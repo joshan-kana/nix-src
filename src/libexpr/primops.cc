@@ -4185,7 +4185,7 @@ static void prim_filter(EvalState & state, CallSite callSite, Value * const * ar
     bool same = true;
     auto listView = args[1]->listView();
 
-    if (state.executor->enabled && len >= 4) {
+    if (state.executor->enabled && len >= 8) {
         auto apps = state.buildList(len);
         for (size_t n = 0; n < len; ++n)
             apps[n] = state.allocValue(Value::App{.left = args[0], .right = listView[n]});
@@ -4697,7 +4697,7 @@ static void prim_concatMap(EvalState & state, CallSite callSite, Value * const *
     SmallTemporaryValueVector<conservativeStackReservation> lists(nrLists);
     size_t len = 0;
 
-    if (state.executor->enabled && nrLists >= 4) {
+    if (state.executor->enabled && nrLists >= 8) {
         auto apps = state.buildList(nrLists);
         auto listView = args[1]->listView();
         for (size_t n = 0; n < nrLists; ++n)
