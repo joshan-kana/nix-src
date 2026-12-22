@@ -92,3 +92,26 @@ if ! isTestOnNixOS; then
     clearStore
     nix build --no-link "$flake1Dir#drv"
 fi
+
+# String results are served from the evaluation cache by `nix eval --raw`
+# and `--json` without re-evaluating the flake.
+stringEvalDir="$TEST_ROOT/eval-cache-string"
+createGitRepo "$stringEvalDir" ""
+cat >"$stringEvalDir/flake.nix" <<EOF
+{
+  outputs = { self }: {
+    foo = builtins.trace "evaluated-foo" "bar";
+    baz = builtins.trace "evaluated-baz" "qux";
+  };
+}
+EOF
+git -C "$stringEvalDir" add flake.nix
+git -C "$stringEvalDir" commit -m "Init"
+
+nix eval --raw "$stringEvalDir#foo" 2>&1 | grepQuiet 'trace: evaluated-foo'
+nix eval --raw "$stringEvalDir#foo" 2>&1 | grepQuietInverse 'trace: evaluated-foo'
+[[ $(nix eval --json "$stringEvalDir#foo") == '"bar"' ]]
+
+nix eval --json "$stringEvalDir#baz" 2>&1 | grepQuiet 'trace: evaluated-baz'
+nix eval --json "$stringEvalDir#baz" 2>&1 | grepQuietInverse 'trace: evaluated-baz'
+[[ $(nix eval --raw "$stringEvalDir#baz") == 'qux' ]]
