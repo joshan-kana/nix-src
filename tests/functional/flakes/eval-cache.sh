@@ -115,3 +115,37 @@ nix eval --raw "$stringEvalDir#foo" 2>&1 | grepQuietInverse 'trace: evaluated-fo
 nix eval --json "$stringEvalDir#baz" 2>&1 | grepQuiet 'trace: evaluated-baz'
 nix eval --json "$stringEvalDir#baz" 2>&1 | grepQuietInverse 'trace: evaluated-baz'
 [[ $(nix eval --raw "$stringEvalDir#baz") == 'qux' ]]
+
+# Dirty working trees in repositories that contain submodules must
+# still get an eval-cache fingerprint when the submodules themselves
+# are not requested.
+dirtySubmoduleDir="$TEST_ROOT/eval-cache-dirty-submodule"
+createGitRepo "$dirtySubmoduleDir" ""
+cat >"$dirtySubmoduleDir/flake.nix" <<EOF
+{
+  outputs = { self }: {
+    foo = builtins.trace "evaluated-dirty-submodule" "bar";
+  };
+}
+EOF
+git -C "$dirtySubmoduleDir" add flake.nix
+git -C "$dirtySubmoduleDir" commit -m "Init"
+git -C "$dirtySubmoduleDir" update-index --add --cacheinfo 160000,1111111111111111111111111111111111111111,sub
+cat >"$dirtySubmoduleDir/.gitmodules" <<EOF
+[submodule "sub"]
+	path = sub
+	url = https://example.invalid/sub.git
+EOF
+git -C "$dirtySubmoduleDir" add .gitmodules
+git -C "$dirtySubmoduleDir" commit -m "Add submodule"
+mkdir -p "$dirtySubmoduleDir/sub"
+
+# Dirty the working tree without committing.
+echo "# dirty" >>"$dirtySubmoduleDir/flake.nix"
+nix eval --raw "$dirtySubmoduleDir#foo" 2>&1 | grepQuiet 'trace: evaluated-dirty-submodule'
+nix eval --raw "$dirtySubmoduleDir#foo" 2>&1 | grepQuietInverse 'trace: evaluated-dirty-submodule'
+
+# Changing the uncommitted contents must change the fingerprint.
+echo "# dirty again" >>"$dirtySubmoduleDir/flake.nix"
+nix eval --raw "$dirtySubmoduleDir#foo" 2>&1 | grepQuiet 'trace: evaluated-dirty-submodule'
+nix eval --raw "$dirtySubmoduleDir#foo" 2>&1 | grepQuietInverse 'trace: evaluated-dirty-submodule'

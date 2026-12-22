@@ -1358,7 +1358,11 @@ struct GitInputScheme : InputScheme
             return options.makeFingerprint(*rev);
         else {
             auto repoInfo = getRepoInfo(input);
-            if (auto repoPath = repoInfo.getPath(); repoPath && repoInfo.workdirInfo.submodules.empty()) {
+            /* Submodule contents are only part of the source tree when
+               submodules are requested, so only then can they invalidate
+               a dirty-worktree fingerprint. */
+            if (auto repoPath = repoInfo.getPath();
+                repoPath && (!getSubmodulesAttr(input) || repoInfo.workdirInfo.submodules.empty())) {
                 /* Calculate a fingerprint that takes into account the
                    deleted and modified/added files. */
                 HashSink hashSink{HashAlgorithm::SHA512};
