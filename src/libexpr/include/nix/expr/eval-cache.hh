@@ -180,6 +180,14 @@ public:
 
     string_t getStringWithContext();
 
+    /**
+     * Get the cached string value of this attribute, if the evaluation
+     * cache has one for it. Unlike `getStringWithContext()`, this never
+     * evaluates anything and returns `std::nullopt` if the cached value
+     * is absent, stale, or not a string.
+     */
+    std::optional<string_t> getCachedStringWithContext();
+
     bool getBool();
 
     NixInt getInt();

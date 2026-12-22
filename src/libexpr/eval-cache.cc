@@ -683,33 +683,56 @@ std::string AttrCursor::getString()
     root->state.error<TypeError>("'%s' is not a string but %s", getAttrPathStr(), showType(v)).debugThrow();
 }
 
+/**
+ * Check that all store paths in a cached string's context still exist.
+ * Adds temporary roots to them while we hold the cached value.
+ */
+static bool cachedStringIsValid(EvalState & state, const string_t & s)
+{
+    for (auto & c : s.second) {
+        const StorePath * path = std::visit(
+            overloaded{
+                [&](const NixStringContextElem::DrvDeep & d) -> const StorePath * { return &d.drvPath; },
+                [&](const NixStringContextElem::Built & b) -> const StorePath * {
+                    return &b.drvPath->getBaseStorePath();
+                },
+                [&](const NixStringContextElem::Opaque & o) -> const StorePath * { return &o.path; },
+                [&](const NixStringContextElem::Path & p) -> const StorePath * { return nullptr; },
+            },
+            c.raw);
+        if (path) {
+            state.store->addTempRoot(*path);
+            if (!state.store->isValidPath(*path))
+                return false;
+        }
+    }
+    return true;
+}
+
+std::optional<string_t> AttrCursor::getCachedStringWithContext()
+{
+    if (!root->db)
+        return std::nullopt;
+    try {
+        fetchCachedValue();
+    } catch (CachedEvalError &) {
+        return std::nullopt;
+    }
+    if (!cachedValue)
+        return std::nullopt;
+    auto s = std::get_if<string_t>(&cachedValue->second);
+    if (!s || !cachedStringIsValid(root->state, *s))
+        return std::nullopt;
+    return *s;
+}
+
 string_t AttrCursor::getStringWithContext()
 {
     if (root->db) {
         fetchCachedValue();
         if (cachedValue && !std::get_if<placeholder_t>(&cachedValue->second)) {
             if (auto s = std::get_if<string_t>(&cachedValue->second)) {
-                bool valid = true;
-                for (auto & c : s->second) {
-                    const StorePath * path = std::visit(
-                        overloaded{
-                            [&](const NixStringContextElem::DrvDeep & d) -> const StorePath * { return &d.drvPath; },
-                            [&](const NixStringContextElem::Built & b) -> const StorePath * {
-                                return &b.drvPath->getBaseStorePath();
-                            },
-                            [&](const NixStringContextElem::Opaque & o) -> const StorePath * { return &o.path; },
-                            [&](const NixStringContextElem::Path & p) -> const StorePath * { return nullptr; },
-                        },
-                        c.raw);
-                    if (path) {
-                        root->state.store->addTempRoot(*path);
-                        if (!root->state.store->isValidPath(*path)) {
-                            valid = false;
-                            break;
-                        }
-                    }
-                }
-                if (valid) {
+                if (cachedStringIsValid(root->state, *s)) {
                     debug("using cached string attribute '%s'", getAttrPathStr());
                     return *s;
                 }

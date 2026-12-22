@@ -1,4 +1,6 @@
 #include "nix/cmd/command-installable-value.hh"
+#include "nix/cmd/installable-flake.hh"
+#include "nix/expr/eval-cache.hh"
 #include "nix/main/common-args.hh"
 #include "nix/main/shared.hh"
 #include "nix/store/store-api.hh"
@@ -81,8 +83,34 @@ struct CmdEval : MixJSON, InstallableValueCommand, MixReadOnlyOption
 
         auto state = getEvalState();
 
-        auto [v, pos] = installable->toValue(*state, AutoCall::No);
-        state->forceValue(*v, pos);
+        Value * v;
+        PosIdx pos;
+        if (auto flakeInstallable = installable.dynamic_pointer_cast<InstallableFlake>()) {
+            /* Flake attributes are evaluated through a cursor backed by the
+               flake evaluation cache. For string results, a cached value can
+               be printed without evaluating the flake at all; on a miss,
+               forcing the cursor's value records the string for next time. */
+            auto cursor = flakeInstallable->getCursor(*state, AutoCall::No);
+            if ((raw || json) && !apply && !writeTo && !drvLink) {
+                if (auto cached = cursor->getCachedStringWithContext()) {
+                    if (raw) {
+                        logger->stop();
+                        writeFull(getStandardOutput(), state->devirtualize(cached->first, cached->second));
+                    } else {
+                        auto j = nlohmann::json(cached->first);
+                        logger->cout(state->devirtualize(outputPretty ? j.dump(2) : j.dump(), cached->second));
+                    }
+                    return;
+                }
+            }
+            v = &cursor->forceValue();
+            pos = noPos;
+        } else {
+            auto [v_, pos_] = installable->toValue(*state, AutoCall::No);
+            state->forceValue(*v_, pos_);
+            v = v_;
+            pos = pos_;
+        }
         NixStringContext context;
 
         if (apply) {
