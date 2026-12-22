@@ -3540,6 +3540,7 @@ static RegisterPrimOp primop_removeAttrs({
 static void prim_listToAttrs(EvalState & state, CallSite callSite, Value * const * args, Value & v)
 {
     state.forceList(*args[0], noPos, "while evaluating the argument passed to builtins.listToAttrs");
+    state.preForceListElements(*args[0], noPos);
 
     // Step 1. Sort the name-value attrsets in place using the memory we allocate for the result
     auto listView = args[0]->listView();
@@ -4238,6 +4239,7 @@ static RegisterPrimOp primop_elem({
 static void prim_concatLists(EvalState & state, CallSite callSite, Value * const * args, Value & v)
 {
     state.forceList(*args[0], noPos, "while evaluating the first argument passed to builtins.concatLists");
+    state.preForceListElements(*args[0], noPos);
     auto listView = args[0]->listView();
     state.concatLists(v, listView.span(), noPos, "while evaluating a value of the list passed to builtins.concatLists");
 }
