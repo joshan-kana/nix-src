@@ -202,26 +202,8 @@ struct AsyncPathWriterImpl : AsyncPathWriter
         store->addTempRoots(allPaths);
 
         StorePathSet valid;
-        if (!allPaths.empty()) {
-            asio::io_context ctx;
-            std::exception_ptr ex;
-            asio::co_spawn(
-                ctx,
-                store->queryPathInfos(
-                    allPaths,
-                    [&](std::vector<std::pair<StorePath, std::shared_ptr<const ValidPathInfo>>> infos) {
-                        for (auto & [path, info] : infos)
-                            if (info)
-                                valid.insert(path);
-                    }),
-                [&](std::exception_ptr e) {
-                    if (e)
-                        ex = e;
-                });
-            ctx.run();
-            if (ex)
-                std::rethrow_exception(ex);
-        }
+        if (!allPaths.empty())
+            valid = store->queryValidPaths(allPaths, NoSubstitute);
 
         for (auto & item : items) {
             if (!item.repair && valid.contains(item.storePath))
