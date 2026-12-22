@@ -520,7 +520,7 @@ public:
 
     Setting<unsigned int> evalCores{
         this,
-        1,
+        0,
         "eval-cores",
         R"(
           The number of threads used to evaluate Nix expressions. This currently affects the following commands:
@@ -531,7 +531,7 @@ public:
           * `nix eval --json`
           * Any evaluation that uses `builtins.parallel`
 
-          The value `0` causes Nix to use all available CPU cores in the system.
+          The value `0` causes Nix to use all available CPU cores in the system (up to 32). This is the default.
 
           Note that enabling the debugger (`--debugger`) disables multi-threaded evaluation.
         )"};
