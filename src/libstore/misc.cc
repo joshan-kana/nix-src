@@ -10,11 +10,18 @@
 #include "nix/util/topo-sort.hh"
 #include "nix/util/callback.hh"
 #include "nix/util/closure.hh"
+#include "nix/util/finally.hh"
 #include "nix/store/filetransfer.hh"
 #include "nix/util/strings.hh"
 #include "nix/util/json-utils.hh"
 
+#include <boost/asio/redirect_error.hpp>
+#include <boost/asio/steady_timer.hpp>
 #include <boost/unordered/unordered_flat_set.hpp>
+
+#include <atomic>
+#include <chrono>
+#include <mutex>
 
 namespace nix {
 
@@ -144,6 +151,66 @@ const ContentAddress * getDerivationCA(const Derivation & drv)
     return nullptr;
 }
 
+namespace {
+
+/**
+ * A `queryPathInfo()` request that may outlive the coroutine that issued
+ * it, when a higher priority substituter answers first.
+ */
+struct PendingPathInfo
+{
+    std::mutex mutex;
+    std::optional<std::future<ref<const ValidPathInfo>>> result;
+    /**
+     * Only set while a coroutine is waiting, so that late replies never
+     * touch its `io_context`.
+     */
+    std::function<void()> wake;
+};
+
+std::shared_ptr<PendingPathInfo> startPathInfoQuery(ref<Store> sub, const StorePath & path)
+{
+    auto pending = std::make_shared<PendingPathInfo>();
+    sub->queryPathInfo(path, {[pending, sub](std::future<ref<const ValidPathInfo>> fut) {
+                           std::lock_guard lock(pending->mutex);
+                           pending->result = std::move(fut);
+                           if (pending->wake)
+                               pending->wake();
+                       }});
+    return pending;
+}
+
+/**
+ * Wait until `pending` has a result or `deadline` passes.
+ */
+asio::awaitable<bool> waitForPathInfo(PendingPathInfo & pending, std::chrono::steady_clock::time_point deadline)
+{
+    auto executor = co_await asio::this_coro::executor;
+    auto timer = std::make_shared<asio::steady_timer>(executor, deadline);
+    {
+        std::lock_guard lock(pending.mutex);
+        if (pending.result)
+            co_return true;
+        pending.wake = [timer, executor]() { asio::post(executor, [timer]() { timer->cancel(); }); };
+    }
+    boost::system::error_code ec;
+    co_await timer->async_wait(asio::redirect_error(asio::use_awaitable, ec));
+    std::lock_guard lock(pending.mutex);
+    pending.wake = nullptr;
+    co_return pending.result.has_value();
+}
+
+/**
+ * With more lookups than this outstanding, a slow reply mostly means the
+ * requests are queued, and asking more substituters would only add to
+ * the queue.
+ */
+constexpr size_t maxHedgedLookups = 16;
+
+std::atomic<size_t> lookupsInFlight{0};
+
+} // namespace
+
 static asio::awaitable<void>
 querySubstitutablePathInfosAsync(Store & store, const StorePathCAMap & paths, SubstitutablePathInfos & infos)
 {
@@ -151,39 +218,78 @@ querySubstitutablePathInfosAsync(Store & store, const StorePathCAMap & paths, Su
         co_return;
 
     co_await forEachAsync(paths, [&store, &infos](auto path) -> asio::awaitable<void> {
-        std::optional<Error> lastStoresException = std::nullopt;
-        for (auto & sub : getDefaultSubstituters()) {
-            if (lastStoresException.has_value()) {
-                logError(lastStoresException->info());
-                lastStoresException.reset();
-            }
+        auto substituterList = getDefaultSubstituters();
+        std::vector<ref<Store>> subs(substituterList.begin(), substituterList.end());
 
+        /* The path to ask `sub` about, or nothing if it can't have it. */
+        auto pathIn = [&](Store & sub) -> std::optional<StorePath> {
             auto subPath(path.first);
 
             // Recompute store path so that we can use a different store root.
             if (path.second) {
                 subPath = store.makeFixedOutputPathFromCA(
                     path.first.name(), ContentAddressWithReferences::withoutRefs(*path.second));
-                if (sub->storeDir == store.storeDir)
+                if (sub.storeDir == store.storeDir)
                     assert(subPath == path.first);
                 if (subPath != path.first)
                     debug(
                         "replaced path '%s' with '%s' for substituter '%s'",
                         store.printStorePath(path.first),
-                        sub->printStorePath(subPath),
-                        sub->config.getHumanReadableURI());
-            } else if (sub->storeDir != store.storeDir)
+                        sub.printStorePath(subPath),
+                        sub.config.getHumanReadableURI());
+            } else if (sub.storeDir != store.storeDir)
+                return std::nullopt;
+            return subPath;
+        };
+
+        /* Substituters are consulted in priority order, but a slow one
+           doesn't block asking the next: after `substituter-query-delay`
+           without a reply the next request is sent alongside it. */
+        std::vector<std::shared_ptr<PendingPathInfo>> queries(subs.size());
+        size_t started = 0;
+        std::chrono::steady_clock::time_point lastStart;
+        auto delay = std::chrono::milliseconds(settings.getWorkerSettings().substituterQueryDelay.get());
+        auto startNext = [&]() {
+            auto i = started++;
+            auto & sub = subs[i];
+            if (auto subPath = pathIn(*sub)) {
+                debug(
+                    "checking substituter '%s' for path '%s'",
+                    sub->config.getHumanReadableURI(),
+                    sub->printStorePath(*subPath));
+                queries[i] = startPathInfoQuery(sub, *subPath);
+                lastStart = std::chrono::steady_clock::now();
+            }
+        };
+
+        ++lookupsInFlight;
+        Finally done([&]() { --lookupsInFlight; });
+
+        std::optional<Error> lastStoresException = std::nullopt;
+        for (size_t i = 0; i < subs.size(); ++i) {
+            auto & sub = subs[i];
+            if (lastStoresException.has_value()) {
+                logError(lastStoresException->info());
+                lastStoresException.reset();
+            }
+
+            while (started <= i)
+                startNext();
+            if (!queries[i])
                 continue;
 
-            debug(
-                "checking substituter '%s' for path '%s'",
-                sub->config.getHumanReadableURI(),
-                sub->printStorePath(subPath));
+            while (!co_await waitForPathInfo(
+                *queries[i],
+                started < subs.size() ? lastStart + delay : std::chrono::steady_clock::now() + std::chrono::hours(1)))
+                if (started < subs.size()) {
+                    if (lookupsInFlight <= maxHedgedLookups)
+                        startNext();
+                    else
+                        lastStart = std::chrono::steady_clock::now();
+                }
+
             try {
-                auto info = co_await callbackToAwaitable<ref<const ValidPathInfo>>(
-                    [subPath, &sub](Callback<ref<const ValidPathInfo>> cb) {
-                        sub->queryPathInfo(subPath, std::move(cb));
-                    });
+                auto info = queries[i]->result->get();
 
                 if (sub->storeDir != store.storeDir && !(info->isContentAddressed(*sub) && info->references.empty()))
                     continue;

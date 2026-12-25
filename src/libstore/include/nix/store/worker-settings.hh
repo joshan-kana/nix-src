@@ -299,6 +299,16 @@ public:
         )",
         {"build-use-substitutes"}};
 
+    Setting<uint64_t> substituterQueryDelay{
+        this,
+        50,
+        "substituter-query-delay",
+        R"(
+          Milliseconds to wait for a substituter to say whether it has a store path before also asking the next one.
+          Substituters are still preferred in priority order.
+          A large value asks them strictly one at a time.
+        )"};
+
     Setting<std::vector<StoreReference>> substituters{
         this,
         std::vector<StoreReference>{StoreReference::parse("https://cache.nixos.org/")},
