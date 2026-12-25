@@ -1842,6 +1842,10 @@ static void derivationStrictInternal(
            `jsonObject` is not set. */
         assert(!drv.structuredAttrs);
         drv.structuredAttrs = std::move(*jsonObject);
+        /* The object is complete, and every later `unparse()` (output
+           path hashing, writing and hashing the derivation) needs the
+           same encoding, so only produce it once. */
+        drv.structuredAttrs->verbatim = drv.structuredAttrs->structuredAttrs.dump();
     }
 
     /* Everything in the context of the strings in the derivation
